@@ -41,7 +41,7 @@ Countries without data are shown in grey.
 ### About the index
 **Women's political empowerment** is defined as a process of increasing capacity for women, leading to greater choice, agency, and participation in societal decision-making. It is understood to incorporate three equally-weighted dimensions: fundamental civil liberties, women's open discussion of political issues and participation in civil society organizations, and the descriptive representation of women in formal political positions.
 
-The index is made up of three sub-indices: women's civil liberties, women's civil society participation, and women's political participation (see[https://ourworldindata.org/women-rights](Women's Rights topic page).).
+The index is made up of three sub-indices: women's civil liberties, women's civil society participation, and women's political participation (see [https://ourworldindata.org/women-rights](Women's Rights topic page).).
 
 ```{r}
 #| label: data
@@ -113,9 +113,13 @@ make_map <- function(fills, title, subtitle, legend_title,
 }
 ```
 
-## Map 1 — Equal intervals, single purple hue
 
-Classes of equal width across the observed range; lightness of one hue encodes the level.
+# Choropleth Maps
+
+
+## Map 1 — Single purple hue
+
+One hue encodes the levels, with different intensities.
 
 ```{r}
 #| label: map-equal
@@ -134,9 +138,8 @@ make_map(purples,
          "Index (0 to 1)")
 ```
 
-## Map 2 — Jenks natural breaks, a different hue for each level
+## Map 2 — A different hue for each level
 
-Jenks breaks minimise within-class variance, so class limits follow gaps in the data.
 A diverging, colour-blind-safe palette gives each level its own hue (red → yellow → blue).
 
 ```{r}
@@ -224,7 +227,7 @@ missing_ap <- setdiff(ap_codes, dat$Code)
 cat("ESCAP members without data (grey):", ifelse(length(missing_ap), paste(missing_ap, collapse = ", "), "none"), "\n")
 ```
 
-### Map 3 — Equal intervals, single green hue
+### Map 3 — Single green hue
 
 ```{r}
 #| label: map-ap-equal
@@ -243,7 +246,7 @@ make_map(greens,
          caption_extra = " Light grey: outside focus region.")
 ```
 
-### Map 4 — Jenks natural breaks, a different hue for each level
+### Map 4 — A different hue for each level
 
 ```{r}
 #| label: map-ap-jenks
@@ -261,7 +264,109 @@ make_map(hues,
          caption_extra = " Light grey: outside focus region.")
 ```
 
-## Proportional symbol maps
+# Choice of palettes
+
+The choice of palettes for a maps is not a question of taste, but must be done thoughtfully.  We present here different choices that will affect the representation of the *Women's Political Empowerment Index* in the various  maps we will plot here. In particular, small and low values will not be represented as belonging to the same color classes and discrepancies will be more or less visible, depending on the palette choice. 
+
+In the graphic below, are  4 typical choices for hue, colors and breakpoints. The density of the data is represented as a rug plot below each palette for reference. 
+## Palettes
+```{r}
+#| label: palettes
+#| fig-width: 9
+#| fig-height: 7.5
+#| fig-alt: "Four colour palettes for the Women's Political Empowerment Index shown as boxes: a blue palette with uniform breaks, the same palette reversed, the same palette with Jenks natural breaks, and a red-to-blue diverging palette with seven uniform classes. Each box shows the number of countries in the class, and grey ticks show every country's index value."
+library(readr)
+library(dplyr)
+library(ggplot2)
+library(classInt)
+
+# ---- Settings -------------------------------------------------------------
+# csv_file <- "OurWinData2026-women-political-empowerment-index.csv"
+n_blue   <- 6      # number of classes for the blue palettes (uniform and Jenks)
+n_div    <- 7      # number of classes for the diverging palette (odd: the middle class is centred on 0.5)
+
+# ---- Data -----------------------------------------------------------------
+# x <- read_csv(csv_file, show_col_types = FALSE)[["Women's Political Empowerment Index"]]
+# x <- x[!is.na(x)]
+
+x <- dat$index                    # numeric vector of index values (not the whole data frame)
+x <- x[!is.na(x)]
+
+# ---- Palettes (ColorBrewer, written out so no extra package is needed) -----
+blues <- c("#eff3ff", "#c6dbef", "#9ecae1", "#6baed6", "#3182bd", "#08519c")      # Blues, 6 classes
+purples <- c("#f2f0f7", "#dadaeb", "#bcbddc", "#9e9ac8", "#756bb1", "#54278f")    # Purples, 6 classes
+seq_name <- "Purple"                                                               # "Blue" or "Purple"
+seq_cols <- if (seq_name == "Purple") purples else blues
+
+rdbu  <- c("#b2182b", "#ef8a62", "#fddbc7", "#f7f7f7", "#d1e5f0", "#67a9cf", "#2166ac")  # RdBu, 7 classes
+redgrey <- c("#b2182b", "#ef8a62", "#fddbc7", "#f7f7f7", "#e0e0e0", "#999999", "#4d4d4d") # Redgrey
+
+stopifnot(length(seq_cols) == n_blue, length(rdbu) == n_div)
+
+# ---- Breaks ----------------------------------------------------------------
+br_uniform_blue <- seq(0, 1, length.out = n_blue + 1)             # uniform, 0 to 1
+br_jenks        <- classIntervals(x, n = n_blue, style = "jenks")$brks   # data-driven, observed range
+br_uniform_div  <- seq(0, 1, length.out = n_div + 1)              # uniform, 0 to 1 (middle class centred on 0.5)
+
+specs <- list(
+  list(title = paste0("1. ", seq_name, " palette, uniform breaks"),                 cols = seq_cols,      brks = br_uniform_blue),
+  list(title = "2. Same palette reversed (intense = low values)",                    cols = rev(seq_cols), brks = br_uniform_blue),
+  list(title = "3. Same palette reversed, Jenks natural breaks",                              cols = rev(seq_cols),      brks = br_jenks),
+  list(title = "4. Diverging red-grey, uniform breaks (centre = 0.5)",               cols = redgrey,          brks = br_uniform_div)
+)
+
+# ---- Build one table of colour boxes per palette ----------------------------
+text_col <- function(fill) {                                      # white text on dark fills
+  lum <- colSums(col2rgb(fill) * c(0.299, 0.587, 0.114))
+  ifelse(lum < 140, "white", "grey15")
+}
+panels <- vapply(specs, `[[`, "", "title")
+
+boxes <- bind_rows(lapply(specs, function(s) {
+  b <- s$brks
+  tibble(panel = factor(s$title, levels = panels),
+         xmin = head(b, -1), xmax = tail(b, -1), fill = s$cols,
+         n = as.integer(table(cut(x, b, include.lowest = TRUE))))   # countries per class
+})) |>
+  mutate(xmid = (xmin + xmax) / 2, txt = text_col(fill))
+
+ticks <- bind_rows(lapply(specs, function(s)                       # break labels
+  tibble(panel = factor(s$title, levels = panels), x = s$brks)))
+
+rug <- tidyr::crossing(panel = factor(panels, levels = panels), x = x)   # every country as a small tick
+
+# ---- Graphic -----------------------------------------------------------------
+ggplot() +
+  geom_rect(data = boxes, aes(xmin = xmin, xmax = xmax, ymin = 0, ymax = 1, fill = fill),
+            colour = "grey70", linewidth = 0.4) +
+  # geom_text(data = boxes, aes(x = xmid, y = 0.5, label = n, colour = txt), size = 3.4) + (values in boxes)
+  geom_text(data = ticks, aes(x = x, y = 1.12, label = sprintf("%.2f", x)), size = 3, vjust = 0) +
+  geom_segment(data = rug, aes(x = x, xend = x, y = -0.30, yend = -0.08), colour = "grey45", linewidth = 0.2) +
+  facet_wrap(~panel, ncol = 1, strip.position = "top") +
+  scale_fill_identity() +
+  scale_colour_identity() +
+  scale_x_continuous(limits = c(-0.02, 1.02), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(-0.35, 1.45), expand = c(0, 0)) +
+  labs(title = "Palettes for the Women's Political Empowerment Index",
+     #  subtitle = "Numbers in the boxes = countries per class; grey ticks = each country's index value; labels = class limits",
+       caption = "Data: Our World in Data, Women's Political Empowerment Index, 2025.") +
+  theme_void(base_size = 12) +
+  theme(plot.background = element_rect(fill = "white", colour = NA),
+        strip.text = element_text(face = "bold", hjust = 0, size = 11, margin = margin(t = 10, b = 2)),
+        plot.title = element_text(face = "bold", size = 15),
+        plot.caption = element_text(colour = "grey35", hjust = 0, margin = margin(t = 8)),
+        plot.margin = margin(10, 15, 10, 15))
+```
+
+## Maps with different palettes
+
+
+
+
+
+
+
+# Proportional symbol maps
 
 Instead of colouring countries, each country gets a symbol placed inside it whose size encodes the
 index value (0 to 1). Countries are drawn light grey; countries **without data** are darker grey and carry no symbol.
@@ -591,96 +696,7 @@ rank_df_AP %>%
         plot.caption = element_text(colour = "grey35", hjust = 0),
         plot.background = element_rect(fill = "white", colour = NA))
 ```
-# Choice of palettes
 
-## Natural, uniform 
-```{r}
-#| label: palettes
-#| fig-width: 9
-#| fig-height: 7.5
-#| fig-alt: "Four colour palettes for the Women's Political Empowerment Index shown as boxes: a blue palette with uniform breaks, the same palette reversed, the same palette with Jenks natural breaks, and a red-to-blue diverging palette with seven uniform classes. Each box shows the number of countries in the class, and grey ticks show every country's index value."
-library(readr)
-library(dplyr)
-library(ggplot2)
-library(classInt)
-
-# ---- Settings -------------------------------------------------------------
-# csv_file <- "OurWinData2026-women-political-empowerment-index.csv"
-n_blue   <- 6      # number of classes for the blue palettes (uniform and Jenks)
-n_div    <- 7      # number of classes for the diverging palette (odd: the middle class is centred on 0.5)
-
-# ---- Data -----------------------------------------------------------------
-# x <- read_csv(csv_file, show_col_types = FALSE)[["Women's Political Empowerment Index"]]
-# x <- x[!is.na(x)]
-
-x <- dat$index                    # numeric vector of index values (not the whole data frame)
-x <- x[!is.na(x)]
-
-# ---- Palettes (ColorBrewer, written out so no extra package is needed) -----
-blues <- c("#eff3ff", "#c6dbef", "#9ecae1", "#6baed6", "#3182bd", "#08519c")      # Blues, 6 classes
-purples <- c("#f2f0f7", "#dadaeb", "#bcbddc", "#9e9ac8", "#756bb1", "#54278f")    # Purples, 6 classes
-seq_name <- "Purple"                                                               # "Blue" or "Purple"
-seq_cols <- if (seq_name == "Purple") purples else blues
-
-rdbu  <- c("#b2182b", "#ef8a62", "#fddbc7", "#f7f7f7", "#d1e5f0", "#67a9cf", "#2166ac")  # RdBu, 7 classes
-redgrey <- c("#b2182b", "#ef8a62", "#fddbc7", "#f7f7f7", "#e0e0e0", "#999999", "#4d4d4d") # Redgrey
-
-stopifnot(length(seq_cols) == n_blue, length(rdbu) == n_div)
-
-# ---- Breaks ----------------------------------------------------------------
-br_uniform_blue <- seq(0, 1, length.out = n_blue + 1)             # uniform, 0 to 1
-br_jenks        <- classIntervals(x, n = n_blue, style = "jenks")$brks   # data-driven, observed range
-br_uniform_div  <- seq(0, 1, length.out = n_div + 1)              # uniform, 0 to 1 (middle class centred on 0.5)
-
-specs <- list(
-  list(title = paste0("1. ", seq_name, " palette, uniform breaks"),                 cols = seq_cols,      brks = br_uniform_blue),
-  list(title = "2. Same palette reversed (intense = low values)",                    cols = rev(seq_cols), brks = br_uniform_blue),
-  list(title = "3. Same palette reversed, Jenks natural breaks",                              cols = rev(seq_cols),      brks = br_jenks),
-  list(title = "4. Diverging red-grey, uniform breaks (centre = 0.5)",               cols = redgrey,          brks = br_uniform_div)
-)
-
-# ---- Build one table of colour boxes per palette ----------------------------
-text_col <- function(fill) {                                      # white text on dark fills
-  lum <- colSums(col2rgb(fill) * c(0.299, 0.587, 0.114))
-  ifelse(lum < 140, "white", "grey15")
-}
-panels <- vapply(specs, `[[`, "", "title")
-
-boxes <- bind_rows(lapply(specs, function(s) {
-  b <- s$brks
-  tibble(panel = factor(s$title, levels = panels),
-         xmin = head(b, -1), xmax = tail(b, -1), fill = s$cols,
-         n = as.integer(table(cut(x, b, include.lowest = TRUE))))   # countries per class
-})) |>
-  mutate(xmid = (xmin + xmax) / 2, txt = text_col(fill))
-
-ticks <- bind_rows(lapply(specs, function(s)                       # break labels
-  tibble(panel = factor(s$title, levels = panels), x = s$brks)))
-
-rug <- tidyr::crossing(panel = factor(panels, levels = panels), x = x)   # every country as a small tick
-
-# ---- Graphic -----------------------------------------------------------------
-ggplot() +
-  geom_rect(data = boxes, aes(xmin = xmin, xmax = xmax, ymin = 0, ymax = 1, fill = fill),
-            colour = "grey70", linewidth = 0.4) +
-  # geom_text(data = boxes, aes(x = xmid, y = 0.5, label = n, colour = txt), size = 3.4) + (values in boxes)
-  geom_text(data = ticks, aes(x = x, y = 1.12, label = sprintf("%.2f", x)), size = 3, vjust = 0) +
-  geom_segment(data = rug, aes(x = x, xend = x, y = -0.30, yend = -0.08), colour = "grey45", linewidth = 0.2) +
-  facet_wrap(~panel, ncol = 1, strip.position = "top") +
-  scale_fill_identity() +
-  scale_colour_identity() +
-  scale_x_continuous(limits = c(-0.02, 1.02), expand = c(0, 0)) +
-  scale_y_continuous(limits = c(-0.35, 1.45), expand = c(0, 0)) +
-  labs(title = "Palettes for the Women's Political Empowerment Index",
-     #  subtitle = "Numbers in the boxes = countries per class; grey ticks = each country's index value; labels = class limits",
-       caption = "Data: Our World in Data, Women's Political Empowerment Index, 2025.") +
-  theme_void(base_size = 12) +
-  theme(plot.background = element_rect(fill = "white", colour = NA),
-        strip.text = element_text(face = "bold", hjust = 0, size = 11, margin = margin(t = 10, b = 2)),
-        plot.title = element_text(face = "bold", size = 15),
-        plot.caption = element_text(colour = "grey35", hjust = 0, margin = margin(t = 8)),
-        plot.margin = margin(10, 15, 10, 15))
-```
 
 
 # New geometries
