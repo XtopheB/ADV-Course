@@ -7,9 +7,13 @@ author:
     email: "christophe.Bontemps@un.org"
 format:
   html:
-    embed-resources: true
+    embed-resources: true  # Standalone HTML
     code-fold: true
-    toc: false
+    toc: true
+    toc-location: left
+    toc-title: "Contents"
+    smooth-scroll: true  
+    link-external-newwindow: true 
 execute:
   warning: false
   message: false
@@ -266,7 +270,7 @@ make_map(hues,
 
 # Choice of palettes
 
-The choice of palettes for a maps is not a question of taste, but must be done thoughtfully.  We present here different choices that will affect the representation of the *Women's Political Empowerment Index* in the various  maps we will plot here. In particular, small and low values will not be represented as belonging to the same color classes and discrepancies will be more or less visible, depending on the palette choice. 
+The choice of a particular palette for a map is not a question of taste, but an important choice that must be done thoughtfully.  We present here different choices that will affect the representation of the *Women's Political Empowerment Index* in the various  maps we will plot here. In particular, small and low values will not be represented as belonging to the same color classes and discrepancies will be more or less visible, depending on the palette choice. 
 
 In the graphic below, are  4 typical choices for hue, colors and breakpoints. The density of the data is represented as a rug plot below each palette for reference. 
 ## Palettes
