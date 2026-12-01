@@ -1,0 +1,318 @@
+---
+title: "Interactive palette explorer"
+subtitle: "Women's Political Empowerment Index, 2025"
+format:
+  html:
+    embed-resources: true
+    code-fold: true
+    toc: false
+execute:
+  warning: false
+  message: false
+---
+
+Choose the extent, class breaks, palette type, number of classes and hue, and the map and
+legend update instantly. The histogram under the map shows how the countries are distributed
+along the 0 to 1 scale, with the class limits drawn on it.
+
+```{r}
+#| label: prep
+#| code-summary: "R: prepare the data and the two map layers (world and Asia-Pacific)"
+# ===== PASTE FROM HERE into wpei-maps.qmd (needs: dat, ap_codes; the rest is rebuilt here) =====
+library(sf)
+library(dplyr)
+library(readr)
+library(rnaturalearth)
+
+# Data: columns Entity, Code, Year, index, region (as in the other chunks)
+dat <- read_csv("Data/OurWinData2026-women-political-empowerment-index.csv", show_col_types = FALSE) |>
+  rename(index = `Women's Political Empowerment Index`,
+         region = `World region according to OWID`)
+
+# ESCAP members (same list as the Asia-Pacific maps)
+ap_codes <- c("AFG","ARM","AUS","AZE","BGD","BTN","BRN","KHM","CHN","FJI","GEO","IND",
+              "IDN","IRN","JPN","KAZ","KIR","PRK","KOR","KGZ","LAO","MYS","MDV","MHL",
+              "FSM","MNG","MMR","NRU","NPL","NZL","PAK","PLW","PNG","PHL","RUS","WSM",
+              "SGP","SLB","LKA","TJK","THA","TLS","TON","TUR","TKM","TUV","UZB","VUT","VNM")
+
+# Countries joined to the data by ISO-3 code (fixes for France/Norway/Kosovo, as before)
+countries <- ne_countries(scale = "medium", returnclass = "sf") |>
+  filter(adm0_a3 != "ATA") |>
+  mutate(Code = case_when(adm0_a3 == "KOS"                ~ "OWID_KOS",
+                          adm0_a3 %in% c("IOA", "ATC")    ~ NA_character_,
+                          TRUE                            ~ iso_a3_eh)) |>
+  left_join(dat, by = "Code") |>
+  transmute(code = Code, name = coalesce(Entity, name), index = round(index, 3),
+            region = region, ap = Code %in% ap_codes)
+
+# World layer: Equal Earth centred on 0
+world_layer <- st_transform(countries, "+proj=eqearth +lon_0=0")
+
+# Asia-Pacific layer: crop to the region on both sides of the antimeridian,
+# then Equal Earth centred on 120E so the Pacific stays in one piece
+sf_use_s2(FALSE)
+box <- function(x0, x1) st_as_sfc(st_bbox(c(xmin = x0, xmax = x1, ymin = -50, ymax = 80), crs = 4326))
+ap_layer <- bind_rows(suppressWarnings(st_crop(countries, box(25, 180))),
+                      suppressWarnings(st_crop(countries, box(-180, -145)))) |>
+  st_transform("+proj=eqearth +lon_0=120")
+sf_use_s2(TRUE)
+
+# Simplify and write GeoJSON in map units (metres); the browser draws it with an identity projection
+to_json <- function(x, tol) {
+  f <- tempfile(fileext = ".geojson")
+  x |> st_simplify(dTolerance = tol, preserveTopology = TRUE) |>
+    st_write(f, driver = "GeoJSON", layer_options = "COORDINATE_PRECISION=0", quiet = TRUE)
+  read_file(f)
+}
+geo_world <- to_json(world_layer, 1e4)
+geo_ap    <- to_json(ap_layer, 6e3)
+
+# Hand the two layers to the Observable JS cells below
+ojs_define(geo_world = geo_world, geo_ap = geo_ap)
+# ===== end of R part =====
+```
+
+```{=html}
+<style>
+.ctl { display: flex; flex-wrap: wrap; gap: 0.3rem 1.4rem; align-items: center; margin: 0.6rem 0 0.2rem 0; }
+.ctl form { margin: 0; }
+.ctl label { font-size: 0.85rem; }
+.wpei-note { color: #555; font-size: 0.9rem; margin: 0.2rem 0 0.4rem 0; }
+.wpei-map path:hover { stroke: #222; stroke-width: 1.2; }
+</style>
+```
+
+## Controls
+
+```{ojs}
+//| label: controls
+//| echo: false
+viewof ctl = {
+  const inputs = {
+    extent: Inputs.select(["World", "Asia-Pacific"], {label: "Extent"}),
+    breaks: Inputs.select(["Uniform", "Jenks", "Quantiles"], {label: "Breaks"}),
+    ptype:  Inputs.select(["Single hue", "Different hues", "Diverging"], {label: "Palette"}),
+    ncl:    Inputs.select(["4", "6", "8", "Continuous"], {label: "Classes", value: "6"}),
+    hue:    Inputs.select(["Blue", "Purple", "Green", "Red", "Orange", "Grey"], {label: "Colour hue"}),
+    rev:    Inputs.toggle({label: "Reverse palette", value: false})
+  };
+  return Inputs.form(inputs, {
+    template: (inputs) => htl.html`<div class="ctl">${Object.entries(inputs).map(([k, el]) => { el.dataset.k = k; return el; })}</div>`
+  });
+}
+```
+
+```{ojs}
+//| label: grey-out
+//| echo: false
+{
+  // Breaks do not apply to a continuous scale; the hue only applies to the single-hue palette
+  const off = (k, disabled) => {
+    const el = viewof ctl.querySelector(`[data-k="${k}"]`);
+    if (!el) return;
+    el.style.opacity = disabled ? 0.4 : 1;
+    el.querySelectorAll("select,input").forEach(s => s.disabled = disabled);
+  };
+  off("breaks", ctl.ncl === "Continuous");
+  off("hue", ctl.ptype !== "Single hue");
+}
+```
+
+```{ojs}
+//| label: summary
+//| echo: false
+html`<p class="wpei-note">${ctl.extent} ·
+  ${ctl.ncl === "Continuous" ? "continuous scale (0 to 1)" : `${ctl.breaks} breaks, ${ctl.ncl} classes`} ·
+  ${ctl.ptype}${ctl.ptype === "Single hue" ? ` (${ctl.hue.toLowerCase()})` : ""}${ctl.rev ? ", reversed" : ""}</p>`
+```
+
+## Map
+
+```{ojs}
+//| label: map
+//| echo: false
+{
+  const w = Math.min(width, 1000);
+  const geo = ctl.extent === "World" ? worldGeo : apGeo;
+  const focus = {type: "FeatureCollection",
+                 features: ctl.extent === "World" ? geo.features : geo.features.filter(f => f.properties.ap)};
+  const proj = d3.geoIdentity().reflectY(true).fitWidth(w, focus);
+  const path = d3.geoPath(proj);
+  const h = Math.ceil(path.bounds(focus)[1][1]) + 4;
+
+  const svg = d3.create("svg")
+    .attr("class", "wpei-map")
+    .attr("viewBox", [0, 0, w, h])
+    .attr("width", w).attr("height", h)
+    .style("background", "white").style("max-width", "100%").style("height", "auto");
+
+  const fillOf = (f) => {
+    const p = f.properties;
+    if (ctl.extent !== "World" && !p.ap) return "#ececec";   // context outside the focus region
+    return p.index == null ? "#cccccc" : scale.color(p.index); // grey = no data
+  };
+  const tip = (f) => {
+    const p = f.properties;
+    return `${p.name}: ${p.index == null ? "no data" : p.index.toFixed(2)}${p.region ? " (" + p.region + ")" : ""}`;
+  };
+
+  svg.append("g")
+    .selectAll("path").data(geo.features).join("path")
+      .attr("d", path)
+      .attr("fill", fillOf)
+      .attr("fill-rule", "evenodd")
+      .attr("stroke", "white").attr("stroke-width", 0.4)
+      .append("title").text(tip);
+
+  return svg.node();
+}
+```
+
+## Legend and distribution
+
+```{ojs}
+//| label: legend
+//| echo: false
+{
+  const w = Math.min(width, 1000), mL = 22, mR = 22, H = 80, barH = 18, gap = 6;
+  const x = d3.scaleLinear([0, 1], [mL, w - mR]);
+  const bins = d3.bin().domain([0, 1]).thresholds(d3.range(0.025, 1, 0.025))(sortedValues);
+  const y = d3.scaleLinear([0, d3.max(bins, d => d.length)], [H, 4]);
+
+  const svg = d3.create("svg")
+    .attr("viewBox", [0, 0, w, H + gap + barH + 30])
+    .attr("width", w).attr("height", H + gap + barH + 30)
+    .style("max-width", "100%").style("height", "auto").style("font", "11px sans-serif");
+
+  // histogram of the countries' index values, coloured with the current scale
+  svg.append("g").selectAll("rect").data(bins).join("rect")
+    .attr("x", d => x(d.x0) + 0.5).attr("width", d => Math.max(0, x(d.x1) - x(d.x0) - 1))
+    .attr("y", d => y(d.length)).attr("height", d => H - y(d.length))
+    .attr("fill", d => scale.color((d.x0 + d.x1) / 2));
+
+  const barY = H + gap;
+  if (scale.cont) {
+    // smooth gradient bar
+    const gid = "wpei-grad";
+    const grad = svg.append("defs").append("linearGradient").attr("id", gid);
+    d3.range(0, 1.0001, 0.05).forEach(t => grad.append("stop").attr("offset", `${t * 100}%`).attr("stop-color", scale.color(t)));
+    svg.append("rect").attr("x", x(0)).attr("y", barY).attr("width", x(1) - x(0)).attr("height", barH)
+      .attr("fill", `url(#${gid})`).attr("stroke", "#999").attr("stroke-width", 0.5);
+    [0, 0.25, 0.5, 0.75, 1].forEach(t => svg.append("text").attr("x", x(t)).attr("y", barY + barH + 14)
+      .attr("text-anchor", "middle").text(t.toFixed(2)));
+  } else {
+    // one box per class, with the class limits as labels and as dashed lines through the histogram
+    scale.cols.forEach((c, i) => svg.append("rect")
+      .attr("x", x(scale.b[i])).attr("y", barY).attr("width", x(scale.b[i + 1]) - x(scale.b[i])).attr("height", barH)
+      .attr("fill", c).attr("stroke", "#999").attr("stroke-width", 0.5));
+    scale.b.forEach(v => {
+      svg.append("line").attr("x1", x(v)).attr("x2", x(v)).attr("y1", 0).attr("y2", barY + barH)
+        .attr("stroke", "#444").attr("stroke-width", 0.6).attr("stroke-dasharray", "2,2");
+      svg.append("text").attr("x", x(v)).attr("y", barY + barH + 14).attr("text-anchor", "middle").text(v.toFixed(2));
+    });
+  }
+  svg.append("text").attr("x", w - mR).attr("y", 12).attr("text-anchor", "end").attr("fill", "#666")
+    .text("Number of countries");
+  return svg.node();
+}
+```
+
+*Grey = no data. Hover over a country for its name and value. Data: Our World in Data,
+Women's Political Empowerment Index, 2025. Boundaries: Natural Earth.*
+
+## Code of the interactive part
+
+```{ojs}
+//| label: data
+//| code-summary: "Load the layers and the d3 library"
+d3 = require("d3@7")
+worldGeo = JSON.parse(geo_world)
+apGeo = JSON.parse(geo_ap)
+sortedValues = worldGeo.features.map(f => f.properties.index).filter(v => v != null).sort(d3.ascending)
+```
+
+```{ojs}
+//| label: jenks
+//| code-summary: "Jenks natural breaks (Fisher-Jenks optimal classification)"
+jenksBreaks = (sorted, k) => {
+  const n = sorted.length;
+  const lower = Array.from({length: n + 1}, () => new Array(k + 1).fill(0));
+  const varc  = Array.from({length: n + 1}, () => new Array(k + 1).fill(0));
+  for (let i = 1; i <= k; i++) {
+    lower[1][i] = 1; varc[1][i] = 0;
+    for (let j = 2; j <= n; j++) varc[j][i] = Infinity;
+  }
+  let variance = 0;
+  for (let l = 2; l <= n; l++) {
+    let sum = 0, sumSq = 0, w = 0;
+    for (let m = 1; m <= l; m++) {
+      const lcl = l - m + 1, val = sorted[lcl - 1];
+      w++; sum += val; sumSq += val * val;
+      variance = sumSq - (sum * sum) / w;
+      const i4 = lcl - 1;
+      if (i4 !== 0) {
+        for (let j = 2; j <= k; j++) {
+          if (varc[l][j] >= variance + varc[i4][j - 1]) {
+            lower[l][j] = lcl;
+            varc[l][j] = variance + varc[i4][j - 1];
+          }
+        }
+      }
+    }
+    lower[l][1] = 1; varc[l][1] = variance;
+  }
+  const brks = new Array(k + 1);
+  brks[k] = sorted[n - 1]; brks[0] = sorted[0];
+  let idx = n, c = k;
+  while (c > 1) {
+    brks[c - 1] = sorted[lower[idx][c] - 2];
+    idx = lower[idx][c] - 1;
+    c--;
+  }
+  return brks;
+}
+```
+
+```{ojs}
+//| label: breaks-classes
+//| code-summary: "Breaks and class assignment (classes are (lower, upper], as in the R maps)"
+getBreaks = (method, n) =>
+  method === "Uniform"   ? d3.range(n + 1).map(i => i / n)
+: method === "Quantiles" ? d3.range(n + 1).map(i => d3.quantile(sortedValues, i / n))
+:                          jenksBreaks(sortedValues, n)
+
+classOf = (v, b) => Math.min(b.length - 2, d3.bisectLeft(b.slice(1, -1), v))
+```
+
+```{ojs}
+//| label: palettes
+//| code-summary: "Palettes: one colour function f(t), t in [0, 1], 0 = lowest value"
+hueInterp = ({Blue: d3.interpolateBlues, Purple: d3.interpolatePurples, Green: d3.interpolateGreens,
+              Red: d3.interpolateReds, Orange: d3.interpolateOranges, Grey: d3.interpolateGreys})
+
+colorFn = (ptype, hue, rev) => {
+  const g = rev ? (t => 1 - t) : (t => t);
+  if (ptype === "Single hue") { const f = hueInterp[hue]; return t => f(0.08 + 0.92 * g(t)); }
+  if (ptype === "Different hues") return t => d3.interpolateRdYlBu(g(t));   // red - yellow - blue
+  return t => d3.interpolateRdBu(g(t));                                      // diverging, neutral at 0.5
+}
+
+classColors = (b, ptype, f) => {
+  const n = b.length - 1;
+  return d3.range(n).map(i => ptype === "Diverging"
+    ? f(Math.max(0, Math.min(1, (b[i] + b[i + 1]) / 2)))   // colour by the class's position on the 0-1 scale
+    : f(n === 1 ? 0.5 : i / (n - 1)));                      // colour by the class's rank
+}
+```
+
+```{ojs}
+//| label: scale
+//| code-summary: "The colour scale used by the map and the legend"
+scale = {
+  const f = colorFn(ctl.ptype, ctl.hue, ctl.rev);
+  if (ctl.ncl === "Continuous")
+    return {cont: true, color: v => f(Math.max(0, Math.min(1, v)))};
+  const n = +ctl.ncl, b = getBreaks(ctl.breaks, n), cols = classColors(b, ctl.ptype, f);
+  return {cont: false, n, b, cols, color: v => cols[classOf(v, b)]};
+}
+```
